@@ -120,18 +120,21 @@ public sealed unsafe class Value : IDisposable
     {
         Context = context;
         _resource = new CueResource(NativeMethods.cue_from_int64(context.Handle, value));
+        context.Track(this);
     }
 
     public Value(CueContext context, bool value)
     {
         Context = context;
         _resource = new CueResource(NativeMethods.cue_from_bool(context.Handle, value));
+        context.Track(this);
     }
 
     public Value(CueContext context, double value)
     {
         Context = context;
         _resource = new CueResource(NativeMethods.cue_from_double(context.Handle, value));
+        context.Track(this);
     }
 
     public Value(CueContext context, string value)
@@ -139,6 +142,7 @@ public sealed unsafe class Value : IDisposable
         Context = context;
         using var utf8 = NativeUtf8String.From(value);
         _resource = new CueResource(NativeMethods.cue_from_string(context.Handle, utf8.Str));
+        context.Track(this);
     }
 
     public Value(CueContext context, byte[] value)
@@ -148,20 +152,32 @@ public sealed unsafe class Value : IDisposable
         {
             _resource = new CueResource(NativeMethods.cue_from_bytes(context.Handle, ptr, (nuint)value.Length));
         }
+
+        context.Track(this);
     }
 
     internal Value(CueContext context, nuint handle)
     {
         Context = context;
         _resource = new CueResource(handle);
+        context.Track(this);
     }
 
-    internal nuint Handle => _resource.Handle;
+    internal nuint Handle
+    {
+        get
+        {
+            // A released handle is invalid on the Go side, and dereferencing it there aborts the whole process.
+            ObjectDisposedException.ThrowIf(_resource.IsClosed, this);
+            return _resource.Handle;
+        }
+    }
 
     public CueContext Context { get; }
 
     public void Dispose()
     {
+        Context.Untrack(this);
         _resource.Dispose();
     }
 

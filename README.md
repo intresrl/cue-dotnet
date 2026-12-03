@@ -96,7 +96,10 @@ CUE operations begin with a context:
 managed wrapper around a native CUE value.
 
 Keep the context alive for the lifetime of values created from it and
-dispose native-backed objects appropriately.
+dispose native-backed objects appropriately. Disposing a `CueContext` also
+disposes every `Value` created from it that is still alive; using a disposed
+`Value`, or creating values from a disposed context, throws
+`ObjectDisposedException`.
 
 ## `Cue.Generator`
 

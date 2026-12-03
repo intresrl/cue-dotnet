@@ -1,12 +1,26 @@
+using System.Runtime.CompilerServices;
+
 namespace Cuelang.Cue;
 
 public sealed unsafe class CueContext : IDisposable
 {
-    // TODO: CueContext should remember cue values and dispose them when it is disposed
-    private readonly CueResource _resource = new(NativeMethods.cue_newctx());
-    private bool _disposed;
+    private static readonly object Tracked = new();
 
-    internal nuint Handle => _resource.Handle;
+    private readonly CueResource _resource = new(NativeMethods.cue_newctx());
+
+    // Weak so that values the caller dropped without disposing can still be collected and finalized.
+    private readonly ConditionalWeakTable<Value, object> _values = new();
+    private readonly Lock _lock = new();
+    private volatile bool _disposed;
+
+    internal nuint Handle
+    {
+        get
+        {
+            ThrowIfDisposed();
+            return _resource.Handle;
+        }
+    }
 
     public Value Top()
     {
@@ -94,13 +108,49 @@ public sealed unsafe class CueContext : IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        Value[] outstanding;
+        lock (_lock)
         {
-            return;
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            outstanding = _values.Select(entry => entry.Key).ToArray();
+            _values.Clear();
+        }
+
+        foreach (var value in outstanding)
+        {
+            value.Dispose();
         }
 
         _resource.Dispose();
-        _disposed = true;
+    }
+
+    internal void Track(Value value)
+    {
+        lock (_lock)
+        {
+            if (!_disposed)
+            {
+                _values.AddOrUpdate(value, Tracked);
+                return;
+            }
+        }
+
+        // The context was disposed while the value was being created: release it instead of leaking it.
+        value.Dispose();
+        ThrowIfDisposed();
+    }
+
+    internal void Untrack(Value value)
+    {
+        lock (_lock)
+        {
+            _values.Remove(value);
+        }
     }
 
     internal void ThrowIfError(nuint error)
